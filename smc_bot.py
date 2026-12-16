@@ -10,9 +10,12 @@ Usage:
   python smc_bot.py                      # runs forever, sends new signals
   python smc_bot.py --once               # one pass (for cron / schedulers)
 
-Optional env vars:
-  SYMBOLS=EURUSD,GBPUSD,XAUUSD   TIMEFRAMES=5,15   SOURCE=yfinance|oanda
+Gold-only configuration:
+  TIMEFRAMES=5,15   SOURCE=yfinance|oanda
   OANDA_TOKEN=...  OANDA_ENV=practice|live        (only when SOURCE=oanda)
+
+This bot is intentionally locked to XAUUSD only. With SOURCE=yfinance,
+XAUUSD is represented by GC=F (COMEX gold futures), not broker spot gold.
 """
 import argparse
 import json
@@ -31,9 +34,15 @@ NEED_HIGH_VOL = False  # Entry only if break has high volume
 SL_MULT = 1.5          # Stop loss = ATR x
 RR = 2.0               # Take profit = R x
 
-SYMBOLS = [s.strip().upper() for s in os.getenv("SYMBOLS", "EURUSD,GBPUSD,XAUUSD").split(",") if s.strip()]
+# Hard lock: this project sends signals for gold only; SYMBOLS env cannot add FX/indices.
+SYMBOLS = ["XAUUSD"]
 TIMEFRAMES = [int(x) for x in os.getenv("TIMEFRAMES", "5,15").split(",") if x.strip()]
+TIMEFRAMES = [tf for tf in TIMEFRAMES if tf in (5, 15)]
+if not TIMEFRAMES:
+    TIMEFRAMES = [5, 15]
 SOURCE = os.getenv("SOURCE", "yfinance").lower()
+if SOURCE not in ("yfinance", "oanda"):
+    raise ValueError("SOURCE must be yfinance or oanda")
 POLL_SECONDS = 30
 STATE_FILE = os.getenv("STATE_FILE", "bot_state.json")
 
@@ -175,9 +184,6 @@ def run_engine(candles):
                     "tp": entry + risk * RR if isLong else entry - risk * RR,
                     "vol": v[i], "high_vol": highVol, "has_volume": has_volume,
                 })
-        elif highVol and breakDir != 0 and watchUntil is not None and i <= watchUntil:
-            events.append({"i": i, "t": t[i], "kind": "highvol", "vol": v[i],
-                           "dir": breakDir, "has_volume": has_volume})
     return events
 
 
@@ -187,15 +193,16 @@ def vol_text(vol, has_volume):
 
 
 def message(ev, sym, tf):
-    head = f"{sym} [{tf}m]"
-    if ev["kind"] == "entry":
-        icon = "🟢" if ev["side"] == "BUY" else "🔴"
-        txt = (f"{icon} {head} {ev['side']} @ {fmt(ev['entry'], sym)}\n"
-               f"SL {fmt(ev['sl'], sym)} | TP {fmt(ev['tp'], sym)}")
-        if ev["has_volume"]:
-            txt += f"\nVolume: {vol_text(ev['vol'], True)}" + (" 🔥 HIGH" if ev["high_vol"] else "")
-        return txt
-    return f"🟠 {head} HIGH VOLUME after entry\nVolume: {vol_text(ev['vol'], ev['has_volume'])}"
+    # Only confirmed strategy entry events are sent to the group.
+    icon = "🟢" if ev["side"] == "BUY" else "🔴"
+    source_note = "GC=F gold-futures proxy" if SOURCE == "yfinance" else "OANDA XAU_USD"
+    txt = (f"{icon} GOLD [{tf}m] {ev['side']}\\n"
+           f"Entry: {fmt(ev['entry'], sym)}\\n"
+           f"SL: {fmt(ev['sl'], sym)} | TP: {fmt(ev['tp'], sym)}\\n"
+           f"Data: {source_note}")
+    if ev["has_volume"]:
+        txt += f"\\nVolume: {vol_text(ev['vol'], True)}" + (" 🔥 HIGH" if ev["high_vol"] else "")
+    return txt
 
 
 # ---------------- telegram ----------------
@@ -285,6 +292,8 @@ def cycle(state, send=True):
                 state[key] = last_ts
                 continue
             for ev in events:
+                if ev.get("kind") != "entry":
+                    continue
                 if ev["t"] > state[key]:
                     txt = message(ev, sym, tf)
                     print(txt.replace("\n", " | "))
@@ -304,7 +313,7 @@ def history():
                 continue
             evs = run_engine(candles)
             print(f"== {sym} {tf}m: {len(candles)} bars, {len(evs)} events ==")
-            for ev in evs[-5:]:
+            for ev in [x for x in evs if x.get("kind") == "entry"][-5:]:
                 when = time.strftime("%Y-%m-%d %H:%M", time.gmtime(ev["t"]))
                 print(when, "UTC |", message(ev, sym, tf).replace("\n", " | "))
 
@@ -328,7 +337,7 @@ def main():
     if a.once:
         cycle(state)
         return
-    print(f"Running: {SYMBOLS} {TIMEFRAMES} via {SOURCE}. Ctrl+C to stop.")
+    print(f"Running GOLD only (XAUUSD), timeframes={TIMEFRAMES}, source={SOURCE}. Ctrl+C to stop.")
     while True:
         cycle(state)
         time.sleep(POLL_SECONDS)

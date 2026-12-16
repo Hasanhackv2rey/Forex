@@ -27,7 +27,8 @@ LINE_LIFE = 60
 WAIT_BARS = 10        # how long a pullback limit order stays valid
 MAX_HOLD = 100        # max bars a trade is held before closing at market
 SPREAD_ATR = float(os.getenv("SPREAD_ATR", "0.05"))
-SYMBOLS = [s.strip().upper() for s in os.getenv("SYMBOLS", "EURUSD,GBPUSD,XAUUSD").split(",") if s.strip()]
+# Hard lock: evaluate GOLD only, even if a different SYMBOLS env var is supplied.
+SYMBOLS = ["XAUUSD"]
 TIMEFRAMES = [int(x) for x in os.getenv("TIMEFRAMES", "5,15,60").split(",") if x.strip()]
 MIN_TRADES = int(os.getenv("MIN_TRADES", "30"))
 
