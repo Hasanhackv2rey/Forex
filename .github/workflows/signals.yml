@@ -37,4 +37,4 @@ jobs:
           SYMBOLS: "EURUSD,GBPUSD,XAUUSD"
           TIMEFRAMES: "5,15"
           SOURCE: "yfinance"
-        run: python smc_bot.py --once
+        run: python smc_bot.py --test
